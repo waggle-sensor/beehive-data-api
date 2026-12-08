@@ -280,15 +280,7 @@ func filterToSQL(field, pattern string) (string, error) {
 	if !model.IsValidFilterString(pattern) {
 		return "", fmt.Errorf("invalid filter field pattern %q", pattern)
 	}
-	col := "name"
-	switch {
-	case field == "name":
-		col = "name"
-	case isPromotedTag(field):
-		col = field
-	default:
-		col = fmt.Sprintf("meta[%s]", sqlQuote(field))
-	}
+	col := coldFilterColumn(field)
 	switch {
 	case strings.Contains(pattern, "|"):
 		return fmt.Sprintf("regexp_matches(%s, %s)", col, sqlQuote("^("+pattern+")$")), nil
@@ -297,4 +289,35 @@ func filterToSQL(field, pattern string) (string, error) {
 	default:
 		return fmt.Sprintf("%s = %s", col, sqlQuote(pattern)), nil
 	}
+}
+
+// coldFilterColumn locates a field in the Iceberg schema. The measurement and
+// promoted tags have their own columns. Other tags live in the metadata map.
+func coldFilterColumn(field string) string {
+	if field == "name" || isPromotedTag(field) {
+		return field
+	}
+	return fmt.Sprintf("meta[%s]", sqlQuote(field))
+}
+
+// buildFilterValuesSQL collects distinct values for each field in one scan of
+// the requested columns, then returns one field/value pair per result row.
+func buildFilterValuesSQL(query *model.Query, metadataURL string, now time.Time) (string, error) {
+	source, err := buildColdSource(query, metadataURL, now, true)
+	if err != nil {
+		return "", err
+	}
+	var lists, aliases []string
+	for _, field := range query.FilterValueFields {
+		alias := `"` + field + `"`
+		col := coldFilterColumn(field)
+		lists = append(lists, fmt.Sprintf("list(DISTINCT %[1]s) FILTER (WHERE %[1]s <> '') AS %[2]s", col, alias))
+		aliases = append(aliases, alias)
+	}
+	return fmt.Sprintf(`
+        WITH options AS (SELECT %s FROM (%s)),
+        pairs AS (UNPIVOT options ON %s INTO NAME field VALUE choices)
+        SELECT TIMESTAMP '1970-01-01' AS timestamp, field AS name,
+               to_json(unnest(choices))::VARCHAR AS value, '{}' AS meta
+        FROM pairs`, strings.Join(lists, ", "), source, strings.Join(aliases, ", ")), nil
 }

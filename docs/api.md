@@ -200,3 +200,22 @@ SSE filters differ from stored queries: `name` selects RabbitMQ topics, splittin
 Non-GET stream requests return 405, invalid regex filters return 400, and broker setup failures return 502. Query and stream responses enable `Access-Control-Allow-Origin: *` once response setup succeeds; this is not a complete browser preflight implementation.
 
 Source references: [request/response handler](../internal/httpapi/query.go), [Arrow schema and encoder](../internal/arrowio/response.go), and [SSE handler](../internal/httpapi/stream.go).
+
+## Filter values
+
+`POST /api/<version>/filter-values` returns sorted, distinct strings from the default
+bucket that can be used to filter the query endpoint.
+For example:
+
+```json
+{"start":"-90d","fields":["plugin","sensor"],"filter":{"vsn":"W023"}}
+```
+
+The response is a JSON object keyed by requested field, such as
+`{"plugin":["registry.example.org/user/app:1"],"sensor":["bme280"]}`.
+Fields without matches return empty arrays. Supported fields and filter keys
+are `plugin` (app), `vsn`, `name` (measurement), `sensor`, `task`, and `deviceName`.
+The start is inclusive and required. The end is exclusive and defaults to the
+request time. Both accept relative durations or RFC3339 timestamps. In tiered
+mode, Beehive applies the same coverage and frontier as the data query and
+deduplicates values across the two tiers.

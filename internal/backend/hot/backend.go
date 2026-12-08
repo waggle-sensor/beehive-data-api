@@ -37,7 +37,13 @@ func (backend *Backend) QueryRawSource(ctx context.Context, query *model.Query) 
 // query runs one Flux query. validateField rejects any field other than value
 // so a staged aggregate cannot mix Flux fields into one series.
 func (backend *Backend) query(ctx context.Context, query *model.Query, validateField bool) (model.Results, error) {
-	fluxQuery, err := buildFluxQuery(backend.Bucket, query)
+	var fluxQuery string
+	var err error
+	if len(query.FilterValueFields) > 0 {
+		fluxQuery, err = buildFilterValuesFlux(backend.Bucket, query)
+	} else {
+		fluxQuery, err = buildFluxQuery(backend.Bucket, query)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +55,7 @@ func (backend *Backend) query(ctx context.Context, query *model.Query, validateF
 		return nil, err
 	}
 
-	return &influxResults{results: results, validateValueField: validateField, useStartTimestamp: query.Func != nil && query.Window == nil}, nil
+	return &influxResults{results: results, validateValueField: validateField, useStartTimestamp: query.Func != nil && query.Window == nil, filterValues: len(query.FilterValueFields) > 0}, nil
 }
 
 // influxResults is the results for the influx backend.
@@ -59,6 +65,7 @@ type influxResults struct {
 	err                error
 	useStartTimestamp  bool
 	validateValueField bool
+	filterValues       bool
 }
 
 // Err returns the error for the influx results.
@@ -91,6 +98,16 @@ func (r *influxResults) Next() bool {
 // convertToAPIRecord maps one Flux row onto the public record. The measurement
 // name and _value are required to have their Flux types.
 func (r *influxResults) convertToAPIRecord(rec *influxdb2query.FluxRecord) (*model.Record, error) {
+	if r.filterValues {
+		// schema.tagValues yields the distinct string in _value, with the
+		// requested field name in the named result instead of _measurement.
+		field, ok := rec.Values()["result"].(string)
+		if !ok {
+			return nil, fmt.Errorf("missing filter values result name")
+		}
+		value, _ := rec.Values()["_value"].(string)
+		return &model.Record{Name: field, Value: value}, nil
+	}
 	if r.validateValueField && rec.Values()["_field"] != "value" {
 		return nil, fmt.Errorf("aggregation requires the single value-field contract")
 	}

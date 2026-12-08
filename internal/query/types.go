@@ -36,6 +36,9 @@ type Query struct {
 	Func   *string           `json:"experimental_func,omitempty"`
 	Window *string           `json:"experimental_window,omitempty"`
 	Filter map[string]string `json:"filter"`
+	// FilterValueFields is set by the filter-values endpoint. Each result
+	// carries the requested field in Name and the distinct string in Value.
+	FilterValueFields []string `json:"-"`
 }
 
 // Record holds an SDR API record.

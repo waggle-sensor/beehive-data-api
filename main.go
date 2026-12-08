@@ -134,6 +134,7 @@ func main() {
 	http.Handle("/", http.RedirectHandler("https://sagecontinuum.org/docs/tutorials/accessing-data", http.StatusTemporaryRedirect))
 	http.Handle("/metrics", promhttp.Handler())
 	http.Handle("/api/v1/query", querySvc)
+	http.HandleFunc("/api/v1/filter-values", querySvc.ServeFilterValues)
 	http.Handle("/api/v0/stream", streamSvc)
 
 	// start http server

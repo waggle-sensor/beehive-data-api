@@ -232,6 +232,8 @@ func (backend *Backend) query(ctx context.Context, query *model.Query, restoreUn
 		} else {
 			statement, err = buildColdAggregateSQL(query, metadataURL, encoding, now)
 		}
+	} else if len(query.FilterValueFields) > 0 {
+		statement, err = buildFilterValuesSQL(query, metadataURL, now)
 	} else if arrowResult {
 		statement, err = buildColdArrowSQL(query, metadataURL, now)
 	} else {

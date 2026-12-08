@@ -119,9 +119,18 @@ var fieldRenameMap = map[string]string{
 // buildFilterSubquery is one Flux filter() per field. Public names are
 // translated, including name to _measurement.
 func buildFilterSubquery(query *model.Query) (string, error) {
-	var parts []string
+	predicate, err := buildFilterPredicate(query.Filter)
+	if err != nil || predicate == "" {
+		return "", err
+	}
+	return "filter(fn: (r) => " + predicate + ")", nil
+}
 
-	for field, pattern := range query.Filter {
+// buildFilterPredicate keeps the filter semantics shared by observation
+// queries and filter value lookups.
+func buildFilterPredicate(filters map[string]string) (string, error) {
+	var parts []string
+	for field, pattern := range filters {
 		if !model.IsValidFilterString(field) {
 			return "", fmt.Errorf("invalid filter field name %q", field)
 		}
@@ -146,10 +155,30 @@ func buildFilterSubquery(query *model.Query) (string, error) {
 		}
 	}
 
-	if len(parts) > 0 {
-		sort.Strings(parts)
-		return fmt.Sprintf(`filter(fn: (r) => %s)`, strings.Join(parts, " and ")), nil
-	}
+	sort.Strings(parts)
+	return strings.Join(parts, " and "), nil
+}
 
-	return "", nil
+// buildFilterValuesFlux asks InfluxDB for distinct values per requested field.
+// Each named yield identifies the field when InfluxDB streams back the values.
+func buildFilterValuesFlux(bucket string, query *model.Query) (string, error) {
+	predicate, err := buildFilterPredicate(query.Filter)
+	if err != nil {
+		return "", err
+	}
+	var script strings.Builder
+	script.WriteString("import \"influxdata/influxdb/schema\"\n")
+	for _, field := range query.FilterValueFields {
+		tag := field
+		if renamed, ok := fieldRenameMap[field]; ok {
+			tag = renamed
+		}
+		filter := "exists r." + tag
+		if predicate != "" {
+			filter += " and " + predicate
+		}
+		fmt.Fprintf(&script, "schema.tagValues(bucket: %q, tag: %q, start: %s, stop: %s, predicate: (r) => %s) |> yield(name: %q)\n",
+			bucket, tag, query.Start, query.End, filter, field)
+	}
+	return script.String(), nil
 }

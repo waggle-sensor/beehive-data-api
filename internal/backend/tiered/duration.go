@@ -18,6 +18,34 @@ type fluxDuration struct {
 	nanos  int64
 }
 
+// ResolveFilterValueBounds validates and pins the filter values' time range.
+func ResolveFilterValueBounds(query *model.Query, now time.Time) (*model.Query, error) {
+	resolved, err := resolveRelativeBounds(query, now)
+	if err != nil {
+		return nil, err
+	}
+	start, err := time.Parse(time.RFC3339Nano, resolved.Start)
+	if err != nil {
+		return nil, fmt.Errorf("start must be an RFC3339 timestamp or a relative duration")
+	}
+	end, err := parseQueryTime(resolved.End, now)
+	if err != nil {
+		return nil, fmt.Errorf("end must be an RFC3339 timestamp or a relative duration")
+	}
+	if !end.After(start) {
+		return nil, fmt.Errorf("end must be after start")
+	}
+	for _, bound := range []time.Time{start, end} {
+		if !bound.Equal(time.Unix(0, bound.UnixNano())) {
+			return nil, fmt.Errorf("time bound is outside the supported nanosecond range")
+		}
+	}
+	pinned := *resolved
+	pinned.Start = start.UTC().Format(time.RFC3339Nano)
+	pinned.End = end.UTC().Format(time.RFC3339Nano)
+	return &pinned, nil
+}
+
 // resolveRelativeBounds returns a query whose relative bounds are absolute RFC3339
 // timestamps. Absolute bounds and an omitted bound stay as the caller wrote them.
 // Both bounds are resolved from the same instant.
