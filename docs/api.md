@@ -203,19 +203,20 @@ Source references: [request/response handler](../internal/httpapi/query.go), [Ar
 
 ## Filter values
 
-`POST /api/<version>/filter-values` returns sorted, distinct strings from the default
-bucket that can be used to filter the query endpoint.
+`POST /api/<version>/filter-values` returns sorted, distinct strings from the default bucket that can be used to filter the query endpoint.
 For example:
 
 ```json
 {"start":"-90d","fields":["plugin","sensor"],"filter":{"vsn":"W023"}}
 ```
 
-The response is a JSON object keyed by requested field, such as
-`{"plugin":["registry.example.org/user/app:1"],"sensor":["bme280"]}`.
-Fields without matches return empty arrays. Supported fields and filter keys
-are `plugin` (app), `vsn`, `name` (measurement), `sensor`, `task`, and `deviceName`.
-The start is inclusive and required. The end is exclusive and defaults to the
-request time. Both accept relative durations or RFC3339 timestamps. In tiered
-mode, Beehive applies the same coverage and frontier as the data query and
-deduplicates values across the two tiers.
+The response is a JSON object keyed by requested field, such as `{"plugin":["registry.example.org/user/app:1"],"sensor":["bme280"]}`. Fields without matches return empty arrays. Supported fields and filter keys are `plugin` (app), `vsn`, `name` (measurement), `sensor`, `task`, and `deviceName`. The start is inclusive and required. The end is exclusive and defaults to the request time. Both accept relative durations or RFC3339 timestamps. In tiered mode, Beehive applies the same coverage and frontier as the data query and deduplicates values across the two tiers.
+
+When `FILTER_VALUES_APP_REFRESH_INTERVAL` is enabled, a request with
+`start: "-90d"`, only `fields: ["plugin"]`, no end, and no filters can use a
+snapshot refreshed in the background. A hit includes `X-Filter-Values-Cache: hit`
+and `X-Filter-Values-As-Of` with the actual UTC end of that snapshot. A snapshot
+is served for at most three refresh intervals. Before the first refresh
+completes, eligible requests wait for that attempt. If no valid snapshot is
+available afterward, the endpoint runs the live query and marks the request
+`X-Filter-Values-Cache: miss`. All other requests query storage directly.

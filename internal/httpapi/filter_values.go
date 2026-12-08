@@ -4,6 +4,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +44,7 @@ func isFilterValueField(field string) bool {
 // partial result as a successful response.
 func (svc *Service) ServeFilterValues(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Expose-Headers", "X-Filter-Values-Cache, X-Filter-Values-As-Of")
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method == http.MethodOptions {
 		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
@@ -57,32 +59,58 @@ func (svc *Service) ServeFilterValues(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	defer r.Body.Close()
-	query, err := parseFilterValues(r.Body)
+	req, err := parseFilterValues(r.Body)
 	if err != nil {
 		writeFilterValuesError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	results, err := svc.backend.Query(r.Context(), query)
+	query, err := tiered.ResolveFilterValueBounds(req.query(), time.Now())
 	if err != nil {
-		log.Printf("filter values query: %v", err)
-		writeFilterValuesError(w, http.StatusInternalServerError, "filter values query failed")
+		writeFilterValuesError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-
-	values, readErr := collectFilterValues(results, query.FilterValueFields)
-	if err := errors.Join(readErr, results.Close()); err != nil {
-		log.Printf("filter values results: %v", err)
-		writeFilterValuesError(w, http.StatusInternalServerError, "filter values query failed")
-		return
+	var values map[string][]string
+	if svc.appFilterValues != nil && req.isAppPicker() {
+		if cached := svc.appFilterValues.get(r.Context()); cached != nil {
+			w.Header().Set("X-Filter-Values-Cache", "hit")
+			w.Header().Set("X-Filter-Values-As-Of", cached.asOf.Format(time.RFC3339Nano))
+			values = cached.values
+		} else {
+			w.Header().Set("X-Filter-Values-Cache", "miss")
+		}
+	}
+	if values == nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		values, err = svc.queryFilterValues(r.Context(), query)
+		if err != nil {
+			log.Printf("filter values query: %v", err)
+			writeFilterValuesError(w, http.StatusInternalServerError, "filter values query failed")
+			return
+		}
 	}
 	if err := json.NewEncoder(w).Encode(values); err != nil {
 		log.Printf("write filter values: %v", err)
 	}
 }
 
-// parseFilterValues validates the request and resolves both bounds against
-// the same clock instant before passing the query to the backend.
-func parseFilterValues(body io.Reader) (*model.Query, error) {
+// queryFilterValues owns the backend results through iteration and closure.
+func (svc *Service) queryFilterValues(ctx context.Context, query *model.Query) (map[string][]string, error) {
+	results, err := svc.backend.Query(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	values, readErr := collectFilterValues(results, query.FilterValueFields)
+	return values, errors.Join(readErr, results.Close())
+}
+
+func (req *filterValuesRequest) query() *model.Query {
+	return &model.Query{Start: req.Start, End: req.End, Filter: req.Filter, FilterValueFields: req.Fields}
+}
+
+// parseFilterValues validates the request before looking up cached values or querying storage.
+func parseFilterValues(body io.Reader) (*filterValuesRequest, error) {
 	var req filterValuesRequest
 	decoder := json.NewDecoder(body)
 	decoder.DisallowUnknownFields()
@@ -112,9 +140,7 @@ func parseFilterValues(body io.Reader) (*model.Query, error) {
 			}
 		}
 	}
-	return tiered.ResolveFilterValueBounds(&model.Query{
-		Start: req.Start, End: req.End, Filter: req.Filter, FilterValueFields: req.Fields,
-	}, time.Now())
+	return &req, nil
 }
 
 // collectFilterValues combines values from all queried tiers. A value that

@@ -99,7 +99,7 @@ func (r *influxResults) Next() bool {
 // name and _value are required to have their Flux types.
 func (r *influxResults) convertToAPIRecord(rec *influxdb2query.FluxRecord) (*model.Record, error) {
 	if r.filterValues {
-		// schema.tagValues yields the distinct string in _value, with the
+		// distinct yields the string in _value, with the
 		// requested field name in the named result instead of _measurement.
 		field, ok := rec.Values()["result"].(string)
 		if !ok {

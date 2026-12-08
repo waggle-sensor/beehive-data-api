@@ -159,26 +159,23 @@ func buildFilterPredicate(filters map[string]string) (string, error) {
 	return strings.Join(parts, " and "), nil
 }
 
-// buildFilterValuesFlux asks InfluxDB for distinct values per requested field.
-// Each named yield identifies the field when InfluxDB streams back the values.
+// buildFilterValuesFlux selects one observation per Flux series table before
+// projecting the requested tags. Tags and the measurement are constant in a
+// table, so this preserves presence while letting storage push down first().
 func buildFilterValuesFlux(bucket string, query *model.Query) (string, error) {
-	predicate, err := buildFilterPredicate(query.Filter)
+	source, err := buildFluxQuery(bucket, query)
 	if err != nil {
 		return "", err
 	}
 	var script strings.Builder
-	script.WriteString("import \"influxdata/influxdb/schema\"\n")
+	fmt.Fprintf(&script, "series = %s |> first()\n", source)
 	for _, field := range query.FilterValueFields {
 		tag := field
 		if renamed, ok := fieldRenameMap[field]; ok {
 			tag = renamed
 		}
-		filter := "exists r." + tag
-		if predicate != "" {
-			filter += " and " + predicate
-		}
-		fmt.Fprintf(&script, "schema.tagValues(bucket: %q, tag: %q, start: %s, stop: %s, predicate: (r) => %s) |> yield(name: %q)\n",
-			bucket, tag, query.Start, query.End, filter, field)
+		fmt.Fprintf(&script, "series |> filter(fn: (r) => exists r.%s) |> keep(columns: [%q]) |> group() |> distinct(column: %q) |> yield(name: %q)\n",
+			tag, tag, tag, field)
 	}
 	return script.String(), nil
 }
