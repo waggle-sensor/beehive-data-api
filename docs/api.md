@@ -58,7 +58,7 @@ A value without `*` or `|` uses exact equality. A value containing either select
 | Aggregation | Yes, Flux | Yes, DuckDB | Yes, one aggregate over raw hot/cold input |
 | Bucket override in static mode | Yes | Ignored | Applies only to hot part |
 
-With `COLD_FRONTIER=dynamic`, every stored query is checked against the coordinator's declared coverage and configured bucket, even when its range is entirely hot. An override to another bucket or a start before coverage is rejected. The API acquires one consistent routing border and cold snapshot per request; callers do not need to choose a storage tier. See [frontier configuration](configuration.md#dynamic-vs-static-cold-frontier).
+With `COLD_FRONTIER=dynamic`, every stored query is checked against the coordinator's declared coverage and configured bucket, even when its range is entirely hot. An override to another bucket is rejected. A start before coverage is clamped to the coverage start so all-time portal queries such as `-999y` still run over the managed window; a range that ends at or before coverage returns no rows. The API acquires one consistent routing border and cold snapshot per request; callers do not need to choose a storage tier. See [frontier configuration](configuration.md#dynamic-vs-static-cold-frontier).
 
 Without a window, supported hot functions are `mean`, `min`, `max`, `sum`, and `count`. With a window, the function and interval are passed to Flux's `aggregateWindow`; Flux performs further validation. A window without a function is rejected. Buckets beginning with `_` are rejected by the hot backend.
 

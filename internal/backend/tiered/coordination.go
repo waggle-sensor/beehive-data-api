@@ -97,9 +97,10 @@ func (coordinator *Coordinator) release(id string) error {
 	return coordinator.call(ctx, "/v1/reads/release", map[string]string{"id": id, "bucket": coordinator.Bucket}, nil)
 }
 
-// query acquires a pinned view, rejects a start before coverage, and routes at
-// the pinned frontier. A failure releases the grant. The returned results
-// release it from Close, and only after the child results close cleanly.
+// query acquires a pinned view, clamps a start before coverage to the
+// coverage start, and routes at the pinned frontier. A failure releases the
+// grant. The returned results release it from Close, and only after the child
+// results close cleanly.
 func (coordinator *Coordinator) query(ctx context.Context, query *model.Query, route func(context.Context, *model.Query, time.Time) (model.Results, error)) (model.Results, error) {
 	if query.Bucket != nil && *query.Bucket != coordinator.Bucket {
 		return nil, errors.New("managed archive does not cover the requested bucket")
@@ -134,11 +135,30 @@ func (coordinator *Coordinator) query(ctx context.Context, query *model.Query, r
 	if err != nil {
 		return fail(err)
 	}
-	if start.Before(coverage) {
-		return fail(fmt.Errorf("managed coverage starts at %s", view.CoverageStart))
-	}
 	if frontier.Before(coverage) {
 		return fail(errors.New("invalid managed coverage frontier"))
+	}
+	deadline, err := time.Parse(time.RFC3339Nano, view.ExpiresAt)
+	if err != nil || !time.Now().Before(deadline) {
+		return fail(errors.New("missing, invalid or expired managed read deadline"))
+	}
+	if start.Before(coverage) {
+		if query.End != "" {
+			end, err := time.Parse(time.RFC3339Nano, query.End)
+			if err != nil {
+				return fail(err)
+			}
+			if !end.After(coverage) {
+				if err := coordinator.release(requestID); err != nil {
+					return nil, err
+				}
+				return &emptyResults{}, nil
+			}
+		}
+		clamped := *query
+		clamped.Start = view.CoverageStart
+		query = &clamped
+		start = coverage
 	}
 	if start.Before(frontier) {
 		metadataURL, err := url.Parse(view.Metadata)
@@ -146,10 +166,6 @@ func (coordinator *Coordinator) query(ctx context.Context, query *model.Query, r
 		if err != nil || lakehouseErr != nil || view.Metadata == "" || metadataURL.Scheme != lakehouseURL.Scheme || metadataURL.Host != lakehouseURL.Host || metadataURL.RawQuery != "" || metadataURL.Fragment != "" || metadataURL.RawPath != "" || metadataURL.User != nil || !strings.HasPrefix(metadataURL.Path, coordinator.Table.Location(lakehouseURL.Path)+"/metadata/") || strings.Contains(metadataURL.Path, "..") || !strings.HasSuffix(metadataURL.Path, ".metadata.json") {
 			return fail(errors.New("invalid managed metadata URL"))
 		}
-	}
-	deadline, err := time.Parse(time.RFC3339Nano, view.ExpiresAt)
-	if err != nil || !time.Now().Before(deadline) {
-		return fail(errors.New("missing, invalid or expired managed read deadline"))
 	}
 	readCtx, cancel := coordinator.readLease(ctx, owner, view, deadline)
 	results, err := route(model.WithColdMetadata(readCtx, view.Metadata), query, frontier)
@@ -207,3 +223,11 @@ func (r *grantedResults) Close() error {
 	})
 	return r.closeErr
 }
+
+// emptyResults is a managed query whose resolved window is entirely before coverage.
+type emptyResults struct{}
+
+func (*emptyResults) Next() bool            { return false }
+func (*emptyResults) Record() *model.Record { return nil }
+func (*emptyResults) Err() error            { return nil }
+func (*emptyResults) Close() error          { return nil }

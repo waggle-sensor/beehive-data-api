@@ -112,7 +112,7 @@ Set `HOT_TO_COLD_LOADER_READER_TOKEN` to the coordinator's reader-role secret. T
 
 In dynamic mode, the API acquires an authenticated read grant per request. The grant pins a contiguous cold frontier and exact Iceberg metadata URL. Both routing and cold execution use that same view. The result retains the grant until its resources close, allowing the archiver to drain old hot readers before deletion. Native Arrow streaming is preserved.
 
-Dynamic mode rejects requests before declared coverage and bucket overrides outside the configured bucket. Coordinator errors fail the query; there is no fallback to a static border.
+Dynamic mode rejects bucket overrides outside the configured bucket. A start before declared coverage is clamped to the coverage start; a window entirely before coverage returns no rows. Coordinator errors fail the query; there is no fallback to a static border.
 
 ### Renewable read leases
 

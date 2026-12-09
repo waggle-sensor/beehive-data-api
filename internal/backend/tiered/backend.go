@@ -41,7 +41,8 @@ func (backend *Backend) clock() time.Time {
 }
 
 // Query resolves relative bounds, then routes to one tier or splits across both.
-// The caller's query is not modified. Dynamic coverage sees the resolved start.
+// The caller's query is not modified. Dynamic coverage sees the resolved start
+// and clamps it to the managed coverage start when it begins earlier.
 func (backend *Backend) Query(ctx context.Context, query *model.Query) (model.Results, error) {
 	now := backend.clock()
 	resolved, err := resolveRelativeBounds(query, now)

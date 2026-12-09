@@ -249,7 +249,7 @@ func TestInvalidReadDeadlineNeverStartsQuery(t *testing.T) {
 
 // TestDynamicRelativeStartResolvesBeforeCoverage turns a relative start
 // into an absolute instant before the coverage check. A start before
-// coverage is rejected and does not reach a tier.
+// coverage is clamped to coverage and still routed.
 func TestDynamicRelativeStartResolvesBeforeCoverage(t *testing.T) {
 	b, in, released := fixture(t)
 	b.now = func() time.Time { return time.Date(2025, 3, 3, 0, 0, 0, 0, time.UTC) }
@@ -267,11 +267,69 @@ func TestDynamicRelativeStartResolvesBeforeCoverage(t *testing.T) {
 	b, in, released = fixture(t)
 	b.now = func() time.Time { return time.Date(2025, 3, 3, 0, 0, 0, 0, time.UTC) }
 	in.fail = true
-	if _, err = b.Query(context.Background(), &model.Query{Start: "-100d"}); err == nil || !strings.Contains(err.Error(), "coverage") {
+	hot, cold := &recordingBackend{}, &recordingBackend{}
+	b.Hot, b.Cold = hot, cold
+	results, err = b.Query(context.Background(), &model.Query{Start: "-100d"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if in.got != nil || *released != 1 {
-		t.Fatal("coverage rejection routed or leaked", in.got, *released)
+	if cold.got == nil || cold.got.Start != "2025-03-01T00:00:00Z" {
+		t.Fatalf("clamped cold start = %#v", cold.got)
+	}
+	if hot.got == nil || hot.got.Start != "2025-03-02T00:00:00Z" {
+		t.Fatalf("hot start = %#v", hot.got)
+	}
+	if err = results.Close(); err != nil || *released != 1 {
+		t.Fatal(err, *released)
+	}
+}
+
+// TestDynamicStartBeforeCoverageClampsAllTimeQuery is the portal node-page
+// fallback: start -999y, tail 1. The managed window begins at coverage.
+func TestDynamicStartBeforeCoverageClampsAllTimeQuery(t *testing.T) {
+	b, in, released := fixture(t)
+	var got *model.Query
+	tail := 1
+	results, err := b.Coordinator.query(context.Background(), &model.Query{
+		Start:  "1027-12-08T14:19:04Z",
+		Tail:   &tail,
+		Filter: map[string]string{"vsn": "W099", "name": "fault", "deviceName": "MFR node MNLA4O104"},
+	}, func(_ context.Context, query *model.Query, _ time.Time) (model.Results, error) {
+		copied := *query
+		got = &copied
+		return in.res, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.Start != "2025-03-01T00:00:00Z" || got.Tail == nil || *got.Tail != 1 {
+		t.Fatalf("clamped query = %#v", got)
+	}
+	if err = results.Close(); err != nil || *released != 1 {
+		t.Fatal(err, *released)
+	}
+}
+
+// TestDynamicWindowBeforeCoverageReturnsEmpty does not route a range that
+// ends at or before coverage. The grant is released because no tier ran.
+func TestDynamicWindowBeforeCoverageReturnsEmpty(t *testing.T) {
+	b, in, released := fixture(t)
+	in.fail = true
+	results, err := b.Coordinator.query(context.Background(), &model.Query{
+		Start: "2024-01-01T00:00:00Z",
+		End:   "2024-06-01T00:00:00Z",
+	}, func(context.Context, *model.Query, time.Time) (model.Results, error) {
+		t.Fatal("routed a window before coverage")
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if results.Next() || in.got != nil {
+		t.Fatal("expected empty unrouted result")
+	}
+	if err = results.Close(); err != nil || *released != 1 {
+		t.Fatal(err, *released)
 	}
 }
 
