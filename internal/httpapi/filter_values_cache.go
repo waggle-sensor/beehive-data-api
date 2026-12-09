@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"sync/atomic"
 	"time"
@@ -11,8 +12,12 @@ import (
 	"beehive-data-api/internal/backend/tiered"
 )
 
-const appFilterValuesStart = "-90d"
-const appFilterValuesRefreshTimeout = 2 * time.Minute
+const (
+	appFilterValuesStart          = "-90d"
+	appFilterValuesRefreshTimeout = 2 * time.Minute
+	appFilterValuesRetryInitial   = 30 * time.Second
+	appFilterValuesRetryMax       = 2 * time.Minute
+)
 
 type appFilterValuesSnapshot struct {
 	asOf   time.Time
@@ -53,38 +58,60 @@ func (svc *Service) StartAppFilterValuesCache(ctx context.Context, interval time
 	}
 	cache := &appFilterValuesCache{firstRefresh: make(chan struct{}), interval: interval}
 	svc.appFilterValues = cache
-	go func() {
-		svc.refreshAppFilterValues(ctx, cache)
-		close(cache.firstRefresh)
-		timer := time.NewTimer(interval)
-		defer timer.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-timer.C:
-				svc.refreshAppFilterValues(ctx, cache)
-				timer.Reset(interval)
-			}
-		}
-	}()
+	go svc.runAppFilterValuesRefresh(ctx, cache)
 }
 
-func (svc *Service) refreshAppFilterValues(ctx context.Context, cache *appFilterValuesCache) {
+// runAppFilterValuesRefresh schedules each attempt after the previous one
+// finishes. A success resets the backoff and resumes the normal interval.
+func (svc *Service) runAppFilterValuesRefresh(ctx context.Context, cache *appFilterValuesCache) {
+	initialRetry := min(appFilterValuesRetryInitial, cache.interval)
+	maxRetry := min(appFilterValuesRetryMax, cache.interval)
+	retry := initialRetry
+	firstRefresh := cache.firstRefresh
+	for {
+		started := time.Now()
+		err := svc.refreshAppFilterValues(ctx, cache)
+		if firstRefresh != nil {
+			close(firstRefresh)
+			firstRefresh = nil
+		}
+		if ctx.Err() != nil {
+			return
+		}
+
+		delay := cache.interval
+		if err != nil {
+			delay = retry
+			retry = min(2*retry, maxRetry)
+			log.Printf("refresh app filter values after %s: %v; retrying in %s", time.Since(started), err, delay)
+		} else {
+			retry = initialRetry
+		}
+
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (svc *Service) refreshAppFilterValues(ctx context.Context, cache *appFilterValuesCache) error {
 	ctx, cancel := context.WithTimeout(ctx, appFilterValuesRefreshTimeout)
 	defer cancel()
 	asOf := time.Now().UTC()
 	req := filterValuesRequest{Start: appFilterValuesStart, Fields: []string{"plugin"}}
 	query, err := tiered.ResolveFilterValueBounds(req.query(), asOf)
 	if err != nil {
-		log.Printf("resolve app filter values refresh: %v", err)
-		return
+		return fmt.Errorf("resolve refresh bounds: %w", err)
 	}
 	values, err := svc.queryFilterValues(ctx, query)
 	if err != nil {
-		log.Printf("refresh app filter values after %s: %v", time.Since(asOf), err)
-		return
+		return err
 	}
 	cache.snapshot.Store(&appFilterValuesSnapshot{asOf: asOf, values: values})
 	log.Printf("app filter values refreshed in %s: %d plugins", time.Since(asOf), len(values["plugin"]))
+	return nil
 }

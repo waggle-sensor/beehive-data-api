@@ -216,7 +216,9 @@ When `FILTER_VALUES_APP_REFRESH_INTERVAL` is enabled, a request with
 `start: "-90d"`, only `fields: ["plugin"]`, no end, and no filters can use a
 snapshot refreshed in the background. A hit includes `X-Filter-Values-Cache: hit`
 and `X-Filter-Values-As-Of` with the actual UTC end of that snapshot. A snapshot
-is served for at most three refresh intervals. Before the first refresh
-completes, eligible requests wait for that attempt. If no valid snapshot is
+is served for at most three refresh intervals. Failed refreshes retry after
+30 seconds, then 1 minute, then every 2 minutes. Retry delays never exceed
+the configured refresh interval. A successful refresh restores that interval.
+Eligible requests wait for the first refresh attempt to finish. If no valid snapshot is
 available afterward, the endpoint runs the live query and marks the request
 `X-Filter-Values-Cache: miss`. All other requests query storage directly.
