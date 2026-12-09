@@ -25,10 +25,10 @@ type ServiceConfig struct {
 
 // Service answers query requests with the configured backend and Arrow compression.
 type Service struct {
-	backend           model.Backend
-	arrowCompression  arrowio.Compression
-	metrics           *apiMetrics
-	filterValuesCache *filterValuesCache
+	backend          model.Backend
+	arrowCompression arrowio.Compression
+	metrics          *apiMetrics
+	appFilterValues  *appFilterValuesCache
 }
 
 // NewService uses zstd when the config leaves compression unset.

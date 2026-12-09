@@ -47,7 +47,7 @@ func main() {
 	pelicanKey := flag.String("pelican.key", getenv("PELICAN_KEY_PATH", ""), "PEM key that signs SciTokens for the cold lakehouse")
 	rabbitmqURL := flag.String("rabbitmq.url", getenv("RABBITMQ_URL", ""), "rabbitmq url")
 	streamHeartbeatDuration := flag.Duration("stream.heartbeat-duration", mustParseDuration(getenv("STREAM_HEARTBEAT_DURATION", "15s")), "stream heartbeat duration")
-	appFilterValuesInterval := flag.Duration("filter-values.app-refresh-interval", mustParseDuration(getenv("FILTER_VALUES_APP_REFRESH_INTERVAL", "0s")), "background refresh interval for rolling filter menus; zero disables")
+	appFilterValuesInterval := flag.Duration("filter-values.app-refresh-interval", mustParseDuration(getenv("FILTER_VALUES_APP_REFRESH_INTERVAL", "0s")), "background refresh interval for the rolling 90-day app picker; zero disables")
 	flag.Parse()
 	if *appFilterValuesInterval < 0 {
 		log.Fatal("filter-values.app-refresh-interval must be nonnegative")
@@ -128,7 +128,7 @@ func main() {
 	}
 	httpapi.ConfigureMetrics(metricFrontier, string(compression))
 	querySvc := httpapi.NewService(&httpapi.ServiceConfig{Backend: backend, ArrowCompression: compression})
-	querySvc.StartFilterValuesCache(context.Background(), *appFilterValuesInterval)
+	querySvc.StartAppFilterValuesCache(context.Background(), *appFilterValuesInterval)
 
 	// create stream service
 	streamSvc := &httpapi.StreamService{

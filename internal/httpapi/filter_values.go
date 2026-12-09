@@ -62,13 +62,12 @@ func (svc *Service) ServeFilterValues(w http.ResponseWriter, r *http.Request) {
 		writeFilterValuesError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	asOf := time.Now().UTC()
-	query, err := tiered.ResolveFilterValueBounds(req.query(), asOf)
+	query, err := tiered.ResolveFilterValueBounds(req.query(), time.Now())
 	if err != nil {
 		writeFilterValuesError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	values, err := svc.resolveFilterValues(w.Header(), r.Context(), req, query, asOf)
+	values, err := svc.resolveFilterValues(w.Header(), r.Context(), req, query)
 	if err != nil {
 		if r.Context().Err() != nil {
 			return
@@ -82,40 +81,18 @@ func (svc *Service) ServeFilterValues(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// resolveFilterValues uses a snapshot only when the rolling window and
-// filters match. Explicit time ranges always read managed observations.
-func (svc *Service) resolveFilterValues(header http.Header, ctx context.Context, req *filterValuesRequest, query *model.Query, asOf time.Time) (map[string][]string, error) {
-	key, eligible := req.cacheKey()
-	cache := svc.filterValuesCache
-	if cache == nil || !eligible {
-		return svc.queryFilterValues(ctx, query)
+// resolveFilterValues serves a usable app snapshot, otherwise reading the
+// requested distinct values from managed observations.
+func (svc *Service) resolveFilterValues(header http.Header, ctx context.Context, req *filterValuesRequest, query *model.Query) (map[string][]string, error) {
+	if cache := svc.appFilterValues; cache != nil && req.isAppPicker() {
+		if cached := cache.get(); cached != nil {
+			header.Set("X-Filter-Values-Cache", "hit")
+			header.Set("X-Filter-Values-As-Of", cached.asOf.Format(time.RFC3339Nano))
+			return cached.values, nil
+		}
+		header.Set("X-Filter-Values-Cache", "miss")
 	}
-	if cached, ok := cache.get(key); ok {
-		header.Set("X-Filter-Values-Cache", "hit")
-		header.Set("X-Filter-Values-As-Of", cached.asOf.Format(time.RFC3339Nano))
-		return selectFilterValueFields(cached.values, req.Fields), nil
-	}
-
-	header.Set("X-Filter-Values-Cache", "miss")
-	if !key.appOnly {
-		// Capture every menu field so other projections of this filter can
-		// reuse the result without issuing another backend query.
-		query.FilterValueFields = menuFilterValueFields
-	}
-	values, err := svc.queryFilterValues(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-	cache.store(key, filterValuesSnapshot{asOf: asOf, values: values})
-	return selectFilterValueFields(values, req.Fields), nil
-}
-
-func selectFilterValueFields(values map[string][]string, fields []string) map[string][]string {
-	selected := make(map[string][]string, len(fields))
-	for _, field := range fields {
-		selected[field] = values[field]
-	}
-	return selected
+	return svc.queryFilterValues(ctx, query)
 }
 
 // queryFilterValues owns the managed results through iteration and closure.
