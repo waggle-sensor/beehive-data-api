@@ -52,9 +52,8 @@ time and is exclusive. Combine `latest` with filters and optional time bounds.
 Requests that also specify `head`, `tail`, or aggregation options are rejected.
 
 The tiered service checks the hot portion first. If it is empty, the service
-checks cold storage newest-first, initially one UTC day at a time, expanding
-its batches after misses. It stops at the first window with a match. If no
-window has a match, it searches through the requested history.
+checks the newest UTC day in cold storage, then one remaining-range newest-row
+read (`ORDER BY timestamp DESC LIMIT 1`).
 
 ### Filters
 

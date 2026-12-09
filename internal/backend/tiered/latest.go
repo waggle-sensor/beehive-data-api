@@ -1,6 +1,6 @@
-// latest.go answers `latest: true` without a spanning scan. Hot is searched
-// first. A miss walks Iceberg newest-first in growing UTC-day windows and
-// returns the single newest matching observation.
+// latest.go answers `latest: true` without a spanning per-series scan. Hot is
+// searched first. A miss checks the newest UTC day in Iceberg, then one
+// remaining-range `ORDER BY timestamp DESC LIMIT 1` for older points.
 
 package tiered
 
@@ -12,10 +12,11 @@ import (
 	model "beehive-data-api/internal/query"
 )
 
-// queryLatest searches disjoint windows newest first and returns at most one
-// row. A point found in a newer window is newer than any point in the remaining
-// history, so the walk stops at the first hit. A bucket override is checked
-// before cold is read.
+// queryLatest returns at most one row. Hot is searched first. Cold uses one
+// newest-day probe, then a single remaining-range read. Growing day batches
+// were too expensive for points that last appeared years ago: each miss still
+// opened Iceberg, and the final 512–1024 day window timed out. A bucket
+// override is checked before cold is read.
 func (backend *Backend) queryLatest(ctx context.Context, query *model.Query, start, end, border time.Time) (model.Results, error) {
 	if !end.After(start) {
 		return &emptyResults{}, nil
@@ -42,14 +43,16 @@ func (backend *Backend) queryLatest(ctx context.Context, query *model.Query, sta
 		end = border
 	}
 
-	// Clip the first window to the newest UTC day. Subsequent batches
-	// span 1, 2, 4, ... whole days, clipped at the requested start.
-	for days := 1; end.After(start); days *= 2 {
-		day := end.Add(-time.Nanosecond).UTC()
-		midnight := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
-		windowStart := maxTimeBound(start, midnight.AddDate(0, 0, 1-days))
+	if !end.After(start) {
+		return &emptyResults{}, nil
+	}
+
+	day := end.Add(-time.Nanosecond).UTC()
+	midnight := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
+	newestDay := maxTimeBound(start, midnight)
+	if newestDay.Before(end) {
 		cold := *query
-		cold.Start = windowStart.UTC().Format(time.RFC3339Nano)
+		cold.Start = newestDay.UTC().Format(time.RFC3339Nano)
 		cold.End = end.UTC().Format(time.RFC3339Nano)
 		point, err := readLatestWindow(ctx, backend.Cold, &cold)
 		if err != nil {
@@ -58,7 +61,21 @@ func (backend *Backend) queryLatest(ctx context.Context, query *model.Query, sta
 		if point != nil {
 			return model.SingleRecordResult(point), nil
 		}
-		end = windowStart
+		end = newestDay
+	}
+
+	if !end.After(start) {
+		return &emptyResults{}, nil
+	}
+	rest := *query
+	rest.Start = start.UTC().Format(time.RFC3339Nano)
+	rest.End = end.UTC().Format(time.RFC3339Nano)
+	point, err := readLatestWindow(ctx, backend.Cold, &rest)
+	if err != nil {
+		return nil, err
+	}
+	if point != nil {
+		return model.SingleRecordResult(point), nil
 	}
 	return &emptyResults{}, nil
 }
