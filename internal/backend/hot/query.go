@@ -159,14 +159,23 @@ func buildFilterPredicate(filters map[string]string) (string, error) {
 	return strings.Join(parts, " and "), nil
 }
 
-// buildFilterValuesFlux selects one observation per Flux series table before
-// projecting the requested tags. Tags and the measurement are constant in a
-// table, so this preserves presence while letting storage push down first().
+// buildFilterValuesFlux uses the tag lookup for the unfiltered app list and
+// shares one series selection across the fields in other lookups.
 func buildFilterValuesFlux(bucket string, query *model.Query) (string, error) {
 	source, err := buildFluxQuery(bucket, query)
 	if err != nil {
 		return "", err
 	}
+	if len(query.FilterValueFields) == 1 && query.FilterValueFields[0] == "plugin" && len(query.Filter) == 0 {
+		if query.Bucket != nil {
+			bucket = *query.Bucket
+		}
+		return fmt.Sprintf(`import "influxdata/influxdb/schema"
+schema.tagValues(bucket: %q, tag: "plugin", start: %s, stop: %s, predicate: (r) => exists r.plugin) |> yield(name: "plugin")
+`, bucket, query.Start, query.End), nil
+	}
+	// Tags and the measurement are constant in each Flux series table.
+	// One matching point per table is enough to determine tag presence.
 	var script strings.Builder
 	fmt.Fprintf(&script, "series = %s |> first()\n", source)
 	for _, field := range query.FilterValueFields {
