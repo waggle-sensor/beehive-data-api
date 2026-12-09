@@ -210,23 +210,20 @@ For example:
 {"start":"-90d","fields":["plugin","sensor"],"filter":{"vsn":"W023"}}
 ```
 
-The response is a JSON object keyed by requested field, such as `{"plugin":["registry.example.org/user/app:1"],"sensor":["bme280"]}`. Fields without matches return empty arrays. Supported fields and filter keys are `plugin` (app), `vsn`, `name` (measurement), `sensor`, `task`, and `deviceName`. The start is inclusive and required. The end is exclusive and defaults to the request time. Both accept relative durations or RFC3339 timestamps. In tiered mode, Beehive applies the same coverage and frontier as the data query and deduplicates values across the two tiers.
+The response is a JSON object keyed by requested field, such as `{"plugin":["registry.example.org/user/app:1"],"sensor":["bme280"]}`. Fields without matches return empty arrays. Supported fields and filter keys are `plugin` (app), `vsn`, `name` (measurement), `sensor`, `task`, and `deviceName`. The start is inclusive and required. The end is exclusive and defaults to the request time. Both accept relative durations or RFC3339 timestamps. An empty body returns HTTP 400 and the same `error: no query provided` text as the query endpoint. In tiered mode, Beehive applies the same coverage and frontier as the data query and deduplicates values across the two tiers.
 
-All fields come from the managed observation query. When
-`FILTER_VALUES_APP_REFRESH_INTERVAL` is enabled, Beehive warms the rolling,
-90-day cache for plugin IDs, node IDs, measurement names, sensors, tasks, and device
-names. Beehive prewarms unfiltered results, the portal's default plugin
-filter, and the `upload` measurement filter. The app picker keeps a separate
-plugin-only snapshot. Other rolling 90-day filter combinations are cached
-after their first successful lookup.
+All fields come from managed observations. The portal requests `-90d` for the
+unfiltered app picker and `-1d` with the selected filters for its other menus.
+When `FILTER_VALUES_APP_REFRESH_INTERVAL` is enabled, Beehive warms a snapshot
+only for `start: "-90d"`, `fields: ["plugin"]`, no explicit end, and no filters.
 
-A hit requires the same window and filters and returns only the requested
-fields. It includes `X-Filter-Values-Cache: hit` and `X-Filter-Values-As-Of` with the
-snapshot's UTC window end. Snapshots expire after three configured refresh
+A hit returns `X-Filter-Values-Cache: hit` and `X-Filter-Values-As-Of` with the
+snapshot's UTC window end. The snapshot expires after three configured refresh
 intervals. Failed background refreshes retry after 30 seconds, then 1 minute,
 then every 2 minutes, capped by the configured refresh interval. A success
 restores the regular interval.
 
-A missing or expired snapshot reports `X-Filter-Values-Cache: miss` and
-queries managed storage directly. A 90-day miss can take as long as the full
-scan. Requests with explicit time bounds also query managed storage directly.
+A missing or expired app snapshot reports `X-Filter-Values-Cache: miss` and
+queries managed storage directly without waiting for the refresh. A 90-day miss
+can take as long as the full scan. All other requests query managed storage
+directly and omit the cache headers.

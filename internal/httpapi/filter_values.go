@@ -4,6 +4,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -57,7 +58,17 @@ func (svc *Service) ServeFilterValues(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	defer r.Body.Close()
-	req, err := parseFilterValues(r.Body)
+	body, err := io.ReadAll(r.Body)
+	if err == io.EOF || len(body) == 0 {
+		log.Printf("%s error: no query provided", getRemoteAddr(r))
+		http.Error(w, "error: no query provided", http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		writeFilterValuesError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req, err := parseFilterValues(bytes.NewReader(body))
 	if err != nil {
 		writeFilterValuesError(w, http.StatusBadRequest, err.Error())
 		return

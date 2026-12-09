@@ -14,7 +14,7 @@ Flags normally override environment defaults. An explicitly set empty environmen
 | `-influxdb.token` | `INFLUXDB_TOKEN` | empty | Influx API token |
 | `-influxdb.bucket` | `INFLUXDB_BUCKET` | empty | Default hot bucket; static requests can override it; dynamic requests must match it |
 | `-influxdb.timeout` | `INFLUXDB_TIMEOUT` | `15m` | Influx HTTP client duration; invalid syntax fails parsing |
-| `-filter-values.app-refresh-interval` | `FILTER_VALUES_APP_REFRESH_INTERVAL` | `0s` | Background refresh interval for the rolling 90-day app picker and filter menus. Zero disables the cache. Negative values fail startup. |
+| `-filter-values.app-refresh-interval` | `FILTER_VALUES_APP_REFRESH_INTERVAL` | `0s` | Background refresh interval for the unfiltered, rolling 90-day app picker. Zero disables the cache. Negative values fail startup. |
 | `-cold.lakehouse` | `COLD_LAKEHOUSE` | empty | Lakehouse base URL; nonempty enables tiered routing |
 | `-cold.namespace` | `COLD_NAMESPACE` | `sage` | Iceberg namespace; ASCII identifier |
 | `-cold.table-name` | `COLD_TABLE_NAME` | `observations` | Iceberg table name; ASCII identifier |
