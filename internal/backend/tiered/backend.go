@@ -49,6 +49,16 @@ func (backend *Backend) Query(ctx context.Context, query *model.Query) (model.Re
 	if err != nil {
 		return nil, err
 	}
+	if resolved.Latest {
+		bounded := *resolved
+		if bounded.Start == "" {
+			bounded.Start = model.EarliestLatestStart
+		}
+		if bounded.End == "" {
+			bounded.End = now.UTC().Format(time.RFC3339Nano)
+		}
+		resolved = &bounded
+	}
 	if resolved.Func != nil || resolved.Head != nil || resolved.Tail != nil {
 		ctx = context.WithValue(ctx, requestClockKey{}, now)
 	}
@@ -78,6 +88,10 @@ func (backend *Backend) queryAt(ctx context.Context, query *model.Query, border 
 	end, err := parseQueryTime(query.End, maxTime)
 	if err != nil {
 		return nil, fmt.Errorf("invalid end timestamp %q: %w", query.End, err)
+	}
+
+	if query.Latest {
+		return backend.queryLatest(ctx, query, start, end, border)
 	}
 
 	// `end` is EXCLUSIVE, matching the wire protocol. So a query ending

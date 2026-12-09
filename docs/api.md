@@ -33,6 +33,7 @@ Send a JSON object. `start` is required; unknown fields are rejected.
 | `filter` | object of strings | Measurement name and metadata predicates combined with AND; omitted means no predicates |
 | `head` | integer | First N rows per series; use either head or tail |
 | `tail` | integer | Last N rows per series; use either head or tail |
+| `latest` | boolean | Return the single newest matching observation across all series; defaults to false |
 | `bucket` | string | Override the hot Influx bucket; has no effect on the cold lakehouse |
 | `experimental_func` | string | Aggregation; see support matrix |
 | `experimental_window` | string | Aggregation interval, requiring a function |
@@ -40,6 +41,20 @@ Send a JSON object. `start` is required; unknown fields are rejected.
 RFC3339 fractional seconds can retain nine digits, for example `2025-03-01T00:00:00.026403194Z`. Cold queries preserve that nanosecond bound. Relative bounds such as `-1h` use the same Flux duration units the hot service forwards (`ns`, `us`, `ms`, `s`, `m`, `h`, `d`, `w`, `mo`, `y`, with an optional leading sign). The tiered router resolves both bounds once, in UTC, against the API clock, then routes that absolute window. An omitted `end` still means no upper bound and reaches the hot tier. A cold execution with an omitted end resolves its bound to the request's current time. The Python client may resolve relative inputs before sending; the API accepts either form.
 
 Limits are per series, not a global response-row limit. Cold series are partitioned by measurement name and assembled metadata; hot limits follow Flux tables. Do not supply both `head` and `tail`. Cold limits must be >= 0; zero selects no rows. Hot-only validation ultimately also depends on Flux.
+
+### Latest matching point
+
+Send `{"latest":true,"filter":{"vsn":"V004","name":"iio.in_temp_input"}}`
+to `POST /api/v1/query`. The response has zero or one row in the usual NDJSON
+or Arrow format. An omitted start searches all available history, bounded by
+the managed coverage start when configured. The end defaults to the current
+time and is exclusive. Combine `latest` with filters and optional time bounds.
+Requests that also specify `head`, `tail`, or aggregation options are rejected.
+
+The tiered service checks the hot portion first. If it is empty, the service
+checks cold storage newest-first, initially one UTC day at a time, expanding
+its batches after misses. It stops at the first window with a match. If no
+window has a match, it searches through the requested history.
 
 ### Filters
 

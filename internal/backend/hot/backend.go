@@ -55,7 +55,15 @@ func (backend *Backend) query(ctx context.Context, query *model.Query, validateF
 		return nil, err
 	}
 
-	return &influxResults{results: results, validateValueField: validateField, useStartTimestamp: query.Func != nil && query.Window == nil, filterValues: len(query.FilterValueFields) > 0}, nil
+	rows := &influxResults{results: results, validateValueField: validateField, useStartTimestamp: query.Func != nil && query.Window == nil, filterValues: len(query.FilterValueFields) > 0}
+	if query.Latest {
+		record, err := model.ReadLatest(ctx, rows)
+		if err != nil {
+			return nil, err
+		}
+		return model.SingleRecordResult(record), nil
+	}
+	return rows, nil
 }
 
 // influxResults is the results for the influx backend.

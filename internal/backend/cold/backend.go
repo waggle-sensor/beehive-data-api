@@ -122,6 +122,11 @@ func NewBackend(lakehouse, keyPath string, settings IOSettings, table model.Tabl
 // Query queries the cold backend.
 // Reads version-hint.text, then streams the rows inside the query window.
 func (backend *Backend) Query(ctx context.Context, query *model.Query) (model.Results, error) {
+	if query.Latest {
+		if err := backend.ValidateSourceBucket(query); err != nil {
+			return nil, err
+		}
+	}
 	return backend.query(ctx, query, false, nil)
 }
 
@@ -209,7 +214,9 @@ func (backend *Backend) query(ctx context.Context, query *model.Query, restoreUn
 	}
 	profile.duration("hint_http_seconds", phaseStart)
 	phaseStart = coldProfileClock(profile)
-	arrowResult := arrowio.WantsResult(ctx)
+	// Latest needs at most one row. The HTTP encoder can turn that row into
+	// Arrow after tier routing without opening a native Arrow stream here.
+	arrowResult := arrowio.WantsResult(ctx) && !query.Latest
 	now := time.Now().UTC()
 	var statement string
 	if query.Func != nil || plan != nil {

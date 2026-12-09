@@ -33,6 +33,7 @@ type Query struct {
 	End    string            `json:"end,omitempty"`
 	Head   *int              `json:"head,omitempty"`
 	Tail   *int              `json:"tail,omitempty"`
+	Latest bool              `json:"latest,omitempty"`
 	Func   *string           `json:"experimental_func,omitempty"`
 	Window *string           `json:"experimental_window,omitempty"`
 	Filter map[string]string `json:"filter"`

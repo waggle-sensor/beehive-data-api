@@ -212,7 +212,11 @@ func parseQuery(data []byte) (*model.Query, error) {
 	if err := decoder.Decode(query); err != nil {
 		return nil, err
 	}
-	if query.Start == "" {
+	if query.Latest {
+		if query.Head != nil || query.Tail != nil || query.Func != nil || query.Window != nil {
+			return nil, fmt.Errorf("latest cannot be combined with head, tail, or aggregation")
+		}
+	} else if query.Start == "" {
 		return nil, fmt.Errorf("missing start field")
 	}
 	for k := range query.Filter {

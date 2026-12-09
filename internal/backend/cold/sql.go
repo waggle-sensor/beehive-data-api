@@ -44,10 +44,14 @@ func buildColdSQL(query *model.Query, metadataURL string, now time.Time) (string
 	if err != nil {
 		return "", err
 	}
+	order := "ORDER BY timestamp"
+	if query.Latest {
+		order = "ORDER BY timestamp DESC LIMIT 1"
+	}
 	return fmt.Sprintf(`
         SELECT timestamp, name, to_json(value)::VARCHAR AS value, %s AS meta
         FROM (%s)
-        ORDER BY timestamp`, meta, inner), nil
+        %s`, meta, inner, order), nil
 }
 
 // Ordinary extracts can combine metadata directly as JSON without building a

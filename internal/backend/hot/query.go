@@ -13,6 +13,11 @@ import (
 // buildFluxQuery builds a Flux query string for InfluxDB from a bucket name and Query
 // for the hot backend.
 func buildFluxQuery(bucket string, query *model.Query) (string, error) {
+	if query.Latest && query.Start == "" {
+		bounded := *query
+		bounded.Start = model.EarliestLatestStart
+		query = &bounded
+	}
 	// override bucket if part of query
 	if query.Bucket != nil {
 		bucket = *query.Bucket
@@ -56,7 +61,10 @@ func buildFluxQuery(bucket string, query *model.Query) (string, error) {
 	}
 
 	// add tail subquery if included
-	if query.Tail != nil {
+	if query.Latest {
+		// Keep one candidate per Flux table without regrouping mixed value types.
+		parts = append(parts, "tail(n:1)")
+	} else if query.Tail != nil {
 		parts = append(parts, fmt.Sprintf("tail(n:%d)", *query.Tail))
 	}
 
