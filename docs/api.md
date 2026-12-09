@@ -212,13 +212,21 @@ For example:
 
 The response is a JSON object keyed by requested field, such as `{"plugin":["registry.example.org/user/app:1"],"sensor":["bme280"]}`. Fields without matches return empty arrays. Supported fields and filter keys are `plugin` (app), `vsn`, `name` (measurement), `sensor`, `task`, and `deviceName`. The start is inclusive and required. The end is exclusive and defaults to the request time. Both accept relative durations or RFC3339 timestamps. In tiered mode, Beehive applies the same coverage and frontier as the data query and deduplicates values across the two tiers.
 
-When `FILTER_VALUES_APP_REFRESH_INTERVAL` is enabled, a request with
-`start: "-90d"`, only `fields: ["plugin"]`, no end, and no filters can use a
-snapshot refreshed in the background. A hit includes `X-Filter-Values-Cache: hit`
-and `X-Filter-Values-As-Of` with the actual UTC end of that snapshot. A snapshot
-is served for at most three refresh intervals. Failed refreshes retry after
-30 seconds, then 1 minute, then every 2 minutes. Retry delays never exceed
-the configured refresh interval. A successful refresh restores that interval.
-Eligible requests wait for the first refresh attempt to finish. If no valid snapshot is
-available afterward, the endpoint runs the live query and marks the request
-`X-Filter-Values-Cache: miss`. All other requests query storage directly.
+All fields come from the managed observation query. When
+`FILTER_VALUES_APP_REFRESH_INTERVAL` is enabled, Beehive warms the rolling,
+90-day cache for plugin IDs, node IDs, measurement names, sensors, tasks, and device
+names. Beehive prewarms unfiltered results, the portal's default plugin
+filter, and the `upload` measurement filter. The app picker keeps a separate
+plugin-only snapshot. Other rolling 90-day filter combinations are cached
+after their first successful lookup.
+
+A hit requires the same window and filters and returns only the requested
+fields. It includes `X-Filter-Values-Cache: hit` and `X-Filter-Values-As-Of` with the
+snapshot's UTC window end. Snapshots expire after three configured refresh
+intervals. Failed background refreshes retry after 30 seconds, then 1 minute,
+then every 2 minutes, capped by the configured refresh interval. A success
+restores the regular interval.
+
+A missing or expired snapshot reports `X-Filter-Values-Cache: miss` and
+queries managed storage directly. A 90-day miss can take as long as the full
+scan. Requests with explicit time bounds also query managed storage directly.

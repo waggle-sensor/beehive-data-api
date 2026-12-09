@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -19,6 +20,8 @@ import (
 	"beehive-data-api/internal/backend/tiered"
 	model "beehive-data-api/internal/query"
 )
+
+var menuFilterValueFields = []string{"plugin", "vsn", "name", "sensor", "task", "deviceName"}
 
 // filterValuesRequest uses the service's default bucket and accepts only the
 // time bounds, fields, and filters needed for lookups.
@@ -31,12 +34,7 @@ type filterValuesRequest struct {
 
 // isFilterValueField limits both projections and predicates to fields.
 func isFilterValueField(field string) bool {
-	switch field {
-	case "plugin", "vsn", "name", "sensor", "task", "deviceName":
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(menuFilterValueFields, field)
 }
 
 // ServeFilterValues handles POST /api/v1/filter-values. It reads and closes
@@ -64,45 +62,70 @@ func (svc *Service) ServeFilterValues(w http.ResponseWriter, r *http.Request) {
 		writeFilterValuesError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	query, err := tiered.ResolveFilterValueBounds(req.query(), time.Now())
+	asOf := time.Now().UTC()
+	query, err := tiered.ResolveFilterValueBounds(req.query(), asOf)
 	if err != nil {
 		writeFilterValuesError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	var values map[string][]string
-	if svc.appFilterValues != nil && req.isAppPicker() {
-		if cached := svc.appFilterValues.get(r.Context()); cached != nil {
-			w.Header().Set("X-Filter-Values-Cache", "hit")
-			w.Header().Set("X-Filter-Values-As-Of", cached.asOf.Format(time.RFC3339Nano))
-			values = cached.values
-		} else {
-			w.Header().Set("X-Filter-Values-Cache", "miss")
-		}
-	}
-	if values == nil {
+	values, err := svc.resolveFilterValues(w.Header(), r.Context(), req, query, asOf)
+	if err != nil {
 		if r.Context().Err() != nil {
 			return
 		}
-		values, err = svc.queryFilterValues(r.Context(), query)
-		if err != nil {
-			log.Printf("filter values query: %v", err)
-			writeFilterValuesError(w, http.StatusInternalServerError, "filter values query failed")
-			return
-		}
+		log.Printf("filter values query: %v", err)
+		writeFilterValuesError(w, http.StatusInternalServerError, "filter values query failed")
+		return
 	}
 	if err := json.NewEncoder(w).Encode(values); err != nil {
 		log.Printf("write filter values: %v", err)
 	}
 }
 
-// queryFilterValues owns the backend results through iteration and closure.
+// resolveFilterValues uses a snapshot only when the rolling window and
+// filters match. Explicit time ranges always read managed observations.
+func (svc *Service) resolveFilterValues(header http.Header, ctx context.Context, req *filterValuesRequest, query *model.Query, asOf time.Time) (map[string][]string, error) {
+	key, eligible := req.cacheKey()
+	cache := svc.filterValuesCache
+	if cache == nil || !eligible {
+		return svc.queryFilterValues(ctx, query)
+	}
+	if cached, ok := cache.get(key); ok {
+		header.Set("X-Filter-Values-Cache", "hit")
+		header.Set("X-Filter-Values-As-Of", cached.asOf.Format(time.RFC3339Nano))
+		return selectFilterValueFields(cached.values, req.Fields), nil
+	}
+
+	header.Set("X-Filter-Values-Cache", "miss")
+	if !key.appOnly {
+		// Capture every menu field so other projections of this filter can
+		// reuse the result without issuing another backend query.
+		query.FilterValueFields = menuFilterValueFields
+	}
+	values, err := svc.queryFilterValues(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	cache.store(key, filterValuesSnapshot{asOf: asOf, values: values})
+	return selectFilterValueFields(values, req.Fields), nil
+}
+
+func selectFilterValueFields(values map[string][]string, fields []string) map[string][]string {
+	selected := make(map[string][]string, len(fields))
+	for _, field := range fields {
+		selected[field] = values[field]
+	}
+	return selected
+}
+
+// queryFilterValues owns the managed results through iteration and closure.
 func (svc *Service) queryFilterValues(ctx context.Context, query *model.Query) (map[string][]string, error) {
 	results, err := svc.backend.Query(ctx, query)
 	if err != nil {
 		return nil, err
 	}
 	values, readErr := collectFilterValues(results, query.FilterValueFields)
-	return values, errors.Join(readErr, results.Close())
+	return values, errors.Join(readErr, results.Close(), ctx.Err())
 }
 
 func (req *filterValuesRequest) query() *model.Query {
