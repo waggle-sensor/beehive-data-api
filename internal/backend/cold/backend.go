@@ -45,6 +45,7 @@ type Backend struct {
 	encodingMu    sync.Mutex
 	encodingURL   string // last snapshot whose value encoding was read
 	encodingValue string // sage.value.encoding for encodingURL; empty means no uint restoration
+	latestIndex   latestIndexCache
 
 	mu     sync.Mutex
 	closed bool
@@ -59,7 +60,7 @@ func (backend *Backend) Close() error {
 		return nil
 	}
 	backend.closed = true
-	err := backend.closeArrow()
+	err := errors.Join(backend.closeArrow(), backend.latestIndex.close())
 	if backend.DB != nil {
 		err = errors.Join(err, backend.DB.Close())
 	}

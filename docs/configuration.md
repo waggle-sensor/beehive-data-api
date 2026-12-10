@@ -23,6 +23,7 @@ Flags normally override environment defaults. An explicitly set empty environmen
 | `-tiered.staging-dir` | `TIERED_STAGING_DIR` | empty (OS temporary directory) | Parent directory for private per-request hot staging for aggregates and spanning head/tail; provision writable scratch space |
 | `-tiered.max-staging-bytes` | `TIERED_MAX_STAGING_BYTES` | `17179869184` (16 GiB) | Positive uncompressed JSON-equivalent hot-input byte limit per aggregation request |
 | `-cold.profile-dir` | `COLD_PROFILE_DIR` | empty | Local profile parent directory; empty disables profiling |
+| `-latest.remote-index` | `LATEST_COLD_INDEX_REMOTE` | `false` | Read the standalone Parquet day index from the lakehouse for the pinned snapshot. Requires dynamic managed cold routing. |
 | `-cold.frontier` | `COLD_FRONTIER` | `static` | `dynamic` or `static`; trims whitespace and is case-insensitive; invalid/empty values fail startup |
 | `-cold.border` | `COLD_BORDER` | empty | Required with a lakehouse in static mode; RFC3339 boundary, including fractional seconds; must be unset in dynamic mode |
 | `-hot-to-cold-loader.url` | `HOT_TO_COLD_LOADER_URL` | empty | Required in dynamic mode; unset in static mode |

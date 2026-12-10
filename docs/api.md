@@ -55,6 +55,19 @@ The tiered service checks the hot portion first. If it is empty, the service
 checks the newest UTC day in cold storage, then one remaining-range newest-row
 read (`ORDER BY timestamp DESC LIMIT 1`).
 
+Managed deployments can opt into the snapshot's remote Parquet cold-day index
+with `LATEST_COLD_INDEX_REMOTE=true`.
+After a hot miss, DuckDB selects candidate days for any combination of exact
+`vsn`, `name`, `sensor`, and `plugin` filters. Omitted fields are unrestricted.
+The index must match
+the pinned Iceberg snapshot and cover the full cold portion of the request.
+The API checks candidate days newest-first with the original filters and
+time bounds. An eligible index miss can return no rows without reading Iceberg.
+Other exact filters, such as `deviceName` or `task`, are applied to the
+Iceberg rows on those days. They can use this path when the request also
+has an indexed equality filter. Requests with only unindexed filters,
+patterns, or unindexed ranges use the exact scan.
+
 ### Filters
 
 Use `name` for the measurement and bare metadata keys such as `vsn`, `node`, `plugin`, or `sensor`. Do not use dataframe column names such as `meta.vsn`. Filter keys must match `^[a-zA-Z_][a-zA-Z0-9_]*$`.

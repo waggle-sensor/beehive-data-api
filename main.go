@@ -39,6 +39,14 @@ func main() {
 	tieredStagingDir := flag.String("tiered.staging-dir", getenv("TIERED_STAGING_DIR", ""), "private parent directory for temporary hot input Parquet")
 	tieredMaxStagingBytes := flag.String("tiered.max-staging-bytes", getenv("TIERED_MAX_STAGING_BYTES", "17179869184"), "maximum uncompressed JSON-equivalent hot input bytes per combined query")
 	coldProfileDir := flag.String("cold.profile-dir", getenv("COLD_PROFILE_DIR", ""), "optional local parent directory for cold Arrow operator profiles and timings")
+	latestRemoteIndex := flag.Bool("latest.remote-index", false, "read the snapshot's standalone Parquet index for managed latest lookups")
+	if value, ok := os.LookupEnv("LATEST_COLD_INDEX_REMOTE"); ok {
+		enabled, parseErr := strconv.ParseBool(value)
+		if parseErr != nil {
+			log.Fatal("LATEST_COLD_INDEX_REMOTE must be a boolean")
+		}
+		*latestRemoteIndex = enabled
+	}
 	coldFrontier := flag.String("cold.frontier", getenv("COLD_FRONTIER", "static"), "cold frontier mode: static or dynamic")
 	coldBorder := flag.String("cold.border", getenv("COLD_BORDER", ""), "RFC3339 instant; data before it is served from cold, at or after from hot")
 	loaderURL := flag.String("hot-to-cold-loader.url", getenv("HOT_TO_COLD_LOADER_URL", ""), "managed hot to cold loader coordination URL")
@@ -64,6 +72,10 @@ func main() {
 	frontier, err := tiered.ParseFrontier(tiered.FrontierOptions{Mode: *coldFrontier, Lakehouse: *coldLakehouse, Border: *coldBorder, URL: *loaderURL, Token: *loaderToken, Owner: *loaderOwner, Bucket: *influxdbBucket})
 	if err != nil {
 		log.Fatal(err)
+	}
+
+	if *latestRemoteIndex && (frontier.Mode != "dynamic" || *coldLakehouse == "") {
+		log.Fatal("latest.remote-index requires a managed cold backend")
 	}
 
 	log.Printf("connecting to influxdb at %s", *influxdbURL)
@@ -114,6 +126,9 @@ func main() {
 		}
 		tieredBackend := &tiered.Backend{Hot: backend, Cold: coldBackend, Border: frontier.Border, TieredStagingDir: *tieredStagingDir, TieredMaxStagingBytes: stagingByteBudget}
 		if frontier.Mode == "dynamic" {
+			if *latestRemoteIndex {
+				coldBackend.EnableLatestIndex()
+			}
 			tieredBackend.Coordinator = &tiered.Coordinator{Table: tableIdentity, URL: *loaderURL, Token: *loaderToken, Owner: *loaderOwner,
 				Bucket: *influxdbBucket, Lakehouse: *coldLakehouse, ObserveRenewal: httpapi.ObserveReadRenewal}
 			log.Printf("dynamic tiered routing enabled; table=%s.%s; frontier and snapshot pinned per request", tableIdentity.Namespace(), tableIdentity.Name())

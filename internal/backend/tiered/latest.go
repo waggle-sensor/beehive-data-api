@@ -7,10 +7,16 @@ package tiered
 import (
 	"context"
 	"fmt"
+	"log"
 	"time"
 
 	model "beehive-data-api/internal/query"
 )
+
+// latestCandidateSource optionally narrows a cold search to candidate days.
+type latestCandidateSource interface {
+	LatestCandidateDays(context.Context, map[string]string, time.Time, time.Time) ([]time.Time, bool)
+}
 
 // queryLatest returns at most one row. Hot is searched first. Cold uses one
 // newest-day probe, then a single remaining-range read. Growing day batches
@@ -44,6 +50,32 @@ func (backend *Backend) queryLatest(ctx context.Context, query *model.Query, sta
 	}
 
 	if !end.After(start) {
+		return &emptyResults{}, nil
+	}
+
+	var days []time.Time
+	var eligible bool
+	if source, ok := backend.Cold.(latestCandidateSource); ok {
+		days, eligible = source.LatestCandidateDays(ctx, query.Filter, start, end)
+	}
+	if eligible {
+		log.Printf("latest cold index used: %d candidate days", len(days))
+		for _, day := range days {
+			windowEnd := day.AddDate(0, 0, 1)
+			if end.Before(windowEnd) {
+				windowEnd = end
+			}
+			cold := *query
+			cold.Start = maxTimeBound(start, day).UTC().Format(time.RFC3339Nano)
+			cold.End = windowEnd.UTC().Format(time.RFC3339Nano)
+			point, err := readLatestWindow(ctx, backend.Cold, &cold)
+			if err != nil {
+				return nil, err
+			}
+			if point != nil {
+				return model.SingleRecordResult(point), nil
+			}
+		}
 		return &emptyResults{}, nil
 	}
 
