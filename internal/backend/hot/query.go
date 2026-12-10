@@ -1,114 +1,23 @@
-package main
+// query.go builds the Flux script for one hot query. The bucket is always
+// the configured bucket, and a name starting with "_" is rejected.
+
+package hot
 
 import (
-	"context"
+	model "beehive-data-api/internal/query"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
-
-	influxdb2 "github.com/influxdata/influxdb-client-go/v2"
-	"github.com/influxdata/influxdb-client-go/v2/api"
-	influxdb2query "github.com/influxdata/influxdb-client-go/v2/api/query"
 )
 
-// InfluxBackend implements a backend to InfluxDB.
-type InfluxBackend struct {
-	Client influxdb2.Client
-	Org    string
-	Bucket string
-}
-
-// Query converts and makes a query to an Influx backend.
-func (backend *InfluxBackend) Query(ctx context.Context, query *Query) (Results, error) {
-	fluxQuery, err := buildFluxQuery(backend.Bucket, query)
-	if err != nil {
-		return nil, err
-	}
-
-	queryAPI := backend.Client.QueryAPI(backend.Org)
-
-	results, err := queryAPI.Query(ctx, fluxQuery)
-	if err != nil {
-		return nil, err
-	}
-
-	return &influxResults{results: results, useStartTimestamp: query.Func != nil && query.Window == nil}, nil
-}
-
-type influxResults struct {
-	results           *api.QueryTableResult
-	record            *Record
-	err               error
-	useStartTimestamp bool
-}
-
-func (r *influxResults) Err() error {
-	return r.err
-}
-
-func (r *influxResults) Close() error {
-	return r.results.Close()
-}
-
-func (r *influxResults) Record() *Record {
-	return r.record
-}
-
-func (r *influxResults) Next() bool {
-	if !r.results.Next() {
-		return false
-	}
-	r.record, r.err = r.convertToAPIRecord(r.results.Record())
-	return r.err == nil
-}
-
-func (r *influxResults) convertToAPIRecord(rec *influxdb2query.FluxRecord) (*Record, error) {
-	apirec := &Record{}
-
-	name, ok := rec.Values()["_measurement"].(string)
-	if !ok {
-		return nil, fmt.Errorf("invalid measurement name type")
-	}
-
-	apirec.Name = name
-	if r.useStartTimestamp {
-		// TODO(sean) Think about the right timestamp to provide for aggregations, particularly if we plan on supporting any windowing.
-		apirec.Timestamp = rec.Start()
-	} else {
-		apirec.Timestamp = rec.Time()
-	}
-	apirec.Value = rec.Values()["_value"]
-	apirec.Meta = buildMetaFromRecord(rec)
-	return apirec, nil
-}
-
-func buildMetaFromRecord(rec *influxdb2query.FluxRecord) map[string]string {
-	meta := make(map[string]string)
-
-	for k, v := range rec.Values() {
-		// skip influxdb internal fields (convention is to start with _)
-		if strings.HasPrefix(k, "_") {
-			continue
-		}
-		// skip influxdb "leaky" fields (table and result don't use above
-		// convention but still leak internal details about query)
-		if k == "table" || k == "result" {
-			continue
-		}
-		// only include string types in meta
-		s, ok := v.(string)
-		if !ok {
-			continue
-		}
-		meta[k] = s
-	}
-
-	return meta
-}
-
 // buildFluxQuery builds a Flux query string for InfluxDB from a bucket name and Query
-func buildFluxQuery(bucket string, query *Query) (string, error) {
+// for the hot backend.
+func buildFluxQuery(bucket string, query *model.Query) (string, error) {
+	if query.Latest && query.Start == "" {
+		bounded := *query
+		bounded.Start = model.EarliestLatestStart
+		query = &bounded
+	}
 	// override bucket if part of query
 	if query.Bucket != nil {
 		bucket = *query.Bucket
@@ -152,7 +61,10 @@ func buildFluxQuery(bucket string, query *Query) (string, error) {
 	}
 
 	// add tail subquery if included
-	if query.Tail != nil {
+	if query.Latest {
+		// Keep one candidate per Flux table without regrouping mixed value types.
+		parts = append(parts, "tail(n:1)")
+	} else if query.Tail != nil {
 		parts = append(parts, fmt.Sprintf("tail(n:%d)", *query.Tail))
 	}
 
@@ -185,12 +97,13 @@ func buildFluxQuery(bucket string, query *Query) (string, error) {
 	return strings.Join(parts, " |> "), nil
 }
 
-func buildRangeSubquery(query *Query) (string, error) {
+// buildRangeSubquery is the Flux range() clause. End is Flux stop, which is exclusive.
+func buildRangeSubquery(query *model.Query) (string, error) {
 	var parts []string
-	if !isValidFilterString(query.Start) {
+	if !model.IsValidFilterString(query.Start) {
 		return "", fmt.Errorf("invalid start timestamp %q", query.Start)
 	}
-	if !isValidFilterString(query.End) {
+	if !model.IsValidFilterString(query.End) {
 		return "", fmt.Errorf("invalid end timestamp %q", query.End)
 	}
 	if query.Start != "" {
@@ -211,14 +124,25 @@ var fieldRenameMap = map[string]string{
 	"name": "_measurement",
 }
 
-func buildFilterSubquery(query *Query) (string, error) {
-	var parts []string
+// buildFilterSubquery is one Flux filter() per field. Public names are
+// translated, including name to _measurement.
+func buildFilterSubquery(query *model.Query) (string, error) {
+	predicate, err := buildFilterPredicate(query.Filter)
+	if err != nil || predicate == "" {
+		return "", err
+	}
+	return "filter(fn: (r) => " + predicate + ")", nil
+}
 
-	for field, pattern := range query.Filter {
-		if !isValidFilterString(field) {
+// buildFilterPredicate keeps the filter semantics shared by observation
+// queries and filter value lookups.
+func buildFilterPredicate(filters map[string]string) (string, error) {
+	var parts []string
+	for field, pattern := range filters {
+		if !model.IsValidFilterString(field) {
 			return "", fmt.Errorf("invalid filter field name %q", field)
 		}
-		if !isValidFilterString(pattern) {
+		if !model.IsValidFilterString(pattern) {
 			return "", fmt.Errorf("invalid filter field pattern %q", pattern)
 		}
 
@@ -239,16 +163,36 @@ func buildFilterSubquery(query *Query) (string, error) {
 		}
 	}
 
-	if len(parts) > 0 {
-		sort.Strings(parts)
-		return fmt.Sprintf(`filter(fn: (r) => %s)`, strings.Join(parts, " and ")), nil
-	}
-
-	return "", nil
+	sort.Strings(parts)
+	return strings.Join(parts, " and "), nil
 }
 
-var validQueryStringRE = regexp.MustCompile("^[A-Za-z0-9+-_.*:| ]*$")
-
-func isValidFilterString(s string) bool {
-	return validQueryStringRE.MatchString(s)
+// buildFilterValuesFlux uses the tag lookup for the unfiltered app list and
+// shares one series selection across the fields in other lookups.
+func buildFilterValuesFlux(bucket string, query *model.Query) (string, error) {
+	source, err := buildFluxQuery(bucket, query)
+	if err != nil {
+		return "", err
+	}
+	if len(query.FilterValueFields) == 1 && query.FilterValueFields[0] == "plugin" && len(query.Filter) == 0 {
+		if query.Bucket != nil {
+			bucket = *query.Bucket
+		}
+		return fmt.Sprintf(`import "influxdata/influxdb/schema"
+schema.tagValues(bucket: %q, tag: "plugin", start: %s, stop: %s, predicate: (r) => exists r.plugin) |> yield(name: "plugin")
+`, bucket, query.Start, query.End), nil
+	}
+	// Tags and the measurement are constant in each Flux series table.
+	// One matching point per table is enough to determine tag presence.
+	var script strings.Builder
+	fmt.Fprintf(&script, "series = %s |> first()\n", source)
+	for _, field := range query.FilterValueFields {
+		tag := field
+		if renamed, ok := fieldRenameMap[field]; ok {
+			tag = renamed
+		}
+		fmt.Fprintf(&script, "series |> filter(fn: (r) => exists r.%s) |> keep(columns: [%q]) |> group() |> distinct(column: %q) |> yield(name: %q)\n",
+			tag, tag, tag, field)
+	}
+	return script.String(), nil
 }
