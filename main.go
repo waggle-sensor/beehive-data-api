@@ -40,10 +40,10 @@ func main() {
 	tieredMaxStagingBytes := flag.String("tiered.max-staging-bytes", getenv("TIERED_MAX_STAGING_BYTES", "17179869184"), "maximum uncompressed JSON-equivalent hot input bytes per combined query")
 	coldProfileDir := flag.String("cold.profile-dir", getenv("COLD_PROFILE_DIR", ""), "optional local parent directory for cold Arrow operator profiles and timings")
 	latestRemoteIndex := flag.Bool("latest.remote-index", false, "read the snapshot's standalone Parquet index for managed latest lookups")
-	if value, ok := os.LookupEnv("LATEST_COLD_INDEX_REMOTE"); ok {
+	if value, ok := os.LookupEnv("COLD_LATEST_INDEX_REMOTE"); ok {
 		enabled, parseErr := strconv.ParseBool(value)
 		if parseErr != nil {
-			log.Fatal("LATEST_COLD_INDEX_REMOTE must be a boolean")
+			log.Fatal("COLD_LATEST_INDEX_REMOTE must be a boolean")
 		}
 		*latestRemoteIndex = enabled
 	}
