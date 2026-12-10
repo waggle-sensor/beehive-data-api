@@ -44,29 +44,13 @@ Limits are per series, not a global response-row limit. Cold series are partitio
 
 ### Latest matching point
 
-Send `{"latest":true,"filter":{"vsn":"V004","name":"iio.in_temp_input"}}`
-to `POST /api/v1/query`. The response has zero or one row in the usual NDJSON
-or Arrow format. An omitted start searches all available history, bounded by
-the managed coverage start when configured. The end defaults to the current
-time and is exclusive. Combine `latest` with filters and optional time bounds.
-Requests that also specify `head`, `tail`, or aggregation options are rejected.
+Send `{"latest":true,"filter":{"vsn":"V004","name":"iio.in_temp_input"}}` to `POST /api/v1/query`. The response has zero or one row in the usual NDJSON or Arrow format. An omitted start searches all available history, bounded by the managed coverage start when configured. The end defaults to the current time and is exclusive. Combine `latest` with filters and optional time bounds. Requests that also specify `head`, `tail`, or aggregation options are rejected.
 
-The tiered service checks the hot portion first. If it is empty, the service
-checks the newest UTC day in cold storage, then one remaining-range newest-row
-read (`ORDER BY timestamp DESC LIMIT 1`).
+The tiered service checks the hot portion first. If it is empty, the service checks the newest UTC day in cold storage, then one remaining-range newest-row read (`ORDER BY timestamp DESC LIMIT 1`).
 
-Managed deployments can opt into the snapshot's remote Parquet cold-day index
-with `LATEST_COLD_INDEX_REMOTE=true`.
-After a hot miss, DuckDB selects candidate days for any combination of exact
-`vsn`, `name`, `sensor`, and `plugin` filters. Omitted fields are unrestricted.
-The index must match
-the pinned Iceberg snapshot and cover the full cold portion of the request.
-The API checks candidate days newest-first with the original filters and
-time bounds. An eligible index miss can return no rows without reading Iceberg.
-Other exact filters, such as `deviceName` or `task`, are applied to the
-Iceberg rows on those days. They can use this path when the request also
-has an indexed equality filter. Requests with only unindexed filters,
-patterns, or unindexed ranges use the exact scan.
+Managed deployments can opt into the snapshot's remote Parquet cold-day index with `COLD_LATEST_INDEX_REMOTE=true`. After a hot miss, DuckDB selects candidate days for any combination of exact `vsn`, `name`, `sensor`, and `plugin` filters. Omitted fields are unrestricted.
+The index must match the pinned Iceberg snapshot and cover the full cold portion of the request. The API checks candidate days newest-first with the original filters and time bounds. An eligible index miss can return no rows without reading Iceberg. Other exact filters, such as `deviceName` or `task`, are applied to the Iceberg rows on those days. They can use this path when the request also
+has an indexed equality filter. Requests with only unindexed filters, patterns, or unindexed ranges use the exact scan.
 
 ### Filters
 
@@ -239,18 +223,8 @@ For example:
 
 The response is a JSON object keyed by requested field, such as `{"plugin":["registry.example.org/user/app:1"],"sensor":["bme280"]}`. Fields without matches return empty arrays. Supported fields and filter keys are `plugin` (app), `vsn`, `name` (measurement), `sensor`, `task`, and `deviceName`. The start is inclusive and required. The end is exclusive and defaults to the request time. Both accept relative durations or RFC3339 timestamps. An empty body returns HTTP 400 and the same `error: no query provided` text as the query endpoint. In tiered mode, Beehive applies the same coverage and frontier as the data query and deduplicates values across the two tiers.
 
-All fields come from managed observations. The portal requests `-90d` for the
-unfiltered app picker and `-1d` with the selected filters for its other menus.
-When `FILTER_VALUES_APP_REFRESH_INTERVAL` is enabled, Beehive warms a snapshot
-only for `start: "-90d"`, `fields: ["plugin"]`, no explicit end, and no filters.
+All fields come from managed observations. The portal requests `-90d` for the unfiltered app picker and `-1d` with the selected filters for its other menus. When `FILTER_VALUES_APP_REFRESH_INTERVAL` is enabled, Beehive warms a snapshot only for `start: "-90d"`, `fields: ["plugin"]`, no explicit end, and no filters.
 
-A hit returns `X-Filter-Values-Cache: hit` and `X-Filter-Values-As-Of` with the
-snapshot's UTC window end. The snapshot expires after three configured refresh
-intervals. Failed background refreshes retry after 30 seconds, then 1 minute,
-then every 2 minutes, capped by the configured refresh interval. A success
-restores the regular interval.
+A hit returns `X-Filter-Values-Cache: hit` and `X-Filter-Values-As-Of` with the snapshot's UTC window end. The snapshot expires after three configured refresh intervals. Failed background refreshes retry after 30 seconds, then 1 minute, then every 2 minutes, capped by the configured refresh interval. A success restores the regular interval.
 
-A missing or expired app snapshot reports `X-Filter-Values-Cache: miss` and
-queries managed storage directly without waiting for the refresh. A 90-day miss
-can take as long as the full scan. All other requests query managed storage
-directly and omit the cache headers.
+A missing or expired app snapshot reports `X-Filter-Values-Cache: miss` and queries managed storage directly without waiting for the refresh. A 90-day miss can take as long as the full scan. All other requests query managed storage directly and omit the cache headers.
